@@ -6,9 +6,9 @@
 
 | Hệ điều hành | Tệp | Cách dùng |
 | --- | --- | --- |
-| Windows 10/11 x64 | `LanExam Desktop Setup 1.0.0.exe` | Chạy để cài đặt (NSIS), tạo shortcut |
-| Windows x64 (portable) | `LanExam Desktop-1.0.0-win.zip` | Giải nén, chạy `LanExam Desktop.exe` |
-| Ubuntu 20.04+ x64 | `LanExam Desktop-1.0.0.AppImage` | `chmod +x` rồi chạy trực tiếp |
+| Windows 10/11 x64 | `LanExam.Desktop.Setup.1.0.0.exe` | Chạy để cài đặt (NSIS), tạo shortcut |
+| Windows x64 (portable) | `LanExam.Desktop-1.0.0-win.zip` | Giải nén, chạy `LanExam Desktop.exe` |
+| Ubuntu 20.04+ x64 | `LanExam.Desktop-1.0.0.AppImage` | `chmod +x` rồi chạy trực tiếp |
 
 Kiểm tra tính toàn vẹn bằng `SHA256SUMS.txt` đính kèm.
 
@@ -34,8 +34,8 @@ Kiểm tra tính toàn vẹn bằng `SHA256SUMS.txt` đính kèm.
 ## Lưu ý
 
 - Bản phát hành **chưa ký số**: Windows SmartScreen có thể cảnh báo → **More info → Run anyway**.
-- AppImage có thể cần `libfuse2`; nếu không có, chạy bằng `APPIMAGE_EXTRACT_AND_RUN=1 ./LanExam\ Desktop-1.0.0.AppImage`.
+- AppImage có thể cần `libfuse2`; nếu không có, chạy bằng `APPIMAGE_EXTRACT_AND_RUN=1 ./LanExam.Desktop-1.0.0.AppImage`.
 - Hệ thống dùng HTTP trong LAN — chỉ dùng trên mạng tin cậy, không mở cổng ra Internet.
 - Yêu cầu: Windows 10/11 x64; Ubuntu 20.04+ x64.
-- Tài liệu kiến trúc: [`docs/kien-truc-ung-dung-electron.md`](../docs/kien-truc-ung-dung-electron.md) và [`desktop/README.md`](README.md).
+- Tài liệu kiến trúc: [kien-truc-ung-dung-electron.md](https://github.com/bevisnow/project-he-thong-thi-lan/blob/feat/building-app/docs/kien-truc-ung-dung-electron.md) và [desktop/README.md](https://github.com/bevisnow/project-he-thong-thi-lan/blob/feat/building-app/desktop/README.md).
 - Installer Windows được tạo trên Linux bằng Wine; nếu gặp sự cố cài đặt, dùng bản ZIP portable.
