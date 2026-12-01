@@ -1,0 +1,139 @@
+name: Windows release smoke test
+
+on:
+  push:
+    branches: [feat/building-app]
+    paths:
+      - ".github/workflows/windows-release-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-smoke
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download released installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\release" | Out-Null
+          gh release download v1.0.0 --repo $env:GITHUB_REPOSITORY --pattern "LanExam.Desktop.Setup.1.0.0.exe" --dir "$env:RUNNER_TEMP\release"
+          Get-ChildItem "$env:RUNNER_TEMP\release" | Format-Table Name, Length
+
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\release\LanExam.Desktop.Setup.1.0.0.exe"
+          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exit code $($process.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\LanExam Desktop\LanExam Desktop.exe'
+          if (!(Test-Path $exe)) { throw "Installed exe not found: $exe" }
+          "LANEXAM_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Installed: $exe"
+
+      - name: Verify bundled Python and backend dependencies
+        shell: pwsh
+        run: |
+          $resources = Join-Path (Split-Path $env:LANEXAM_EXE) 'resources'
+          $python = Join-Path $resources 'python\python.exe'
+          if (!(Test-Path $python)) { throw "Bundled Python missing: $python" }
+          & $python -c "import sys, fastapi, uvicorn, pydantic, pwdlib, PIL, qrcode, openpyxl, jwt, dotenv, multipart; print('PYTHON', sys.version); print('DEPS_OK')"
+          if ($LASTEXITCODE -ne 0) { throw "Dependency import failed" }
+
+      - name: Start bundled backend and probe HTTP
+        shell: pwsh
+        run: |
+          $resources = Join-Path (Split-Path $env:LANEXAM_EXE) 'resources'
+          $python = Join-Path $resources 'python\python.exe'
+          $root = Join-Path $env:RUNNER_TEMP 'backend-test\app'
+          New-Item -ItemType Directory -Force -Path (Join-Path $root 'backend\storage\question_media'), (Join-Path $root 'database') | Out-Null
+          Copy-Item (Join-Path $resources 'app-root\backend') (Join-Path $root 'backend') -Recurse -Force
+          Copy-Item (Join-Path $resources 'app-root\frontend') (Join-Path $root 'frontend') -Recurse -Force
+          Copy-Item (Join-Path $resources 'app-root\database\schema.sql') (Join-Path $root 'database\schema.sql') -Force
+          $bytes = New-Object byte[] 48
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $secret = [Convert]::ToBase64String($bytes)
+          [System.IO.File]::WriteAllText((Join-Path $root 'backend\.env'), "EXAM_JWT_SECRET=$secret`n", (New-Object System.Text.UTF8Encoding($false)))
+          & $python (Join-Path $root 'backend\init_database.py')
+          if ($LASTEXITCODE -ne 0) { throw "init_database failed" }
+          $server = Start-Process -FilePath $python -ArgumentList '-m','uvicorn','python:app','--host','127.0.0.1','--port','8124' -WorkingDirectory (Join-Path $root 'backend') -PassThru -WindowStyle Hidden
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 60; $i++) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $response = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8124/' -TimeoutSec 2
+                if ($response.StatusCode -eq 200) { $ready = $true; break }
+              } catch {}
+            }
+            if (!$ready) { throw "Backend did not become ready" }
+            $unauthorized = $null
+            try { Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8124/api/subjects' -TimeoutSec 5 | Out-Null }
+            catch { $unauthorized = $_.Exception.Response.StatusCode.value__ }
+            if ($unauthorized -ne 401) { throw "Expected 401 from /api/subjects, got $unauthorized" }
+            Write-Host "Backend OK: / = 200, /api/subjects = 401"
+          } finally {
+            if ($server -and !$server.HasExited) { Stop-Process -Id $server.Id -Force }
+          }
+
+      - name: Seed user data and admin
+        shell: pwsh
+        run: |
+          $resources = Join-Path (Split-Path $env:LANEXAM_EXE) 'resources'
+          $python = Join-Path $resources 'python\python.exe'
+          $appDir = Join-Path $env:APPDATA 'LanExam Desktop\app'
+          New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'database'), (Join-Path $appDir 'backend\storage\question_media') | Out-Null
+          Copy-Item (Join-Path $resources 'app-root\backend') (Join-Path $appDir 'backend') -Recurse -Force
+          Copy-Item (Join-Path $resources 'app-root\frontend') (Join-Path $appDir 'frontend') -Recurse -Force
+          Copy-Item (Join-Path $resources 'app-root\database\schema.sql') (Join-Path $appDir 'database\schema.sql') -Force
+          $bytes = New-Object byte[] 48
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $secret = [Convert]::ToBase64String($bytes)
+          [System.IO.File]::WriteAllText((Join-Path $appDir 'backend\.env'), "EXAM_JWT_SECRET=$secret`n", (New-Object System.Text.UTF8Encoding($false)))
+          & $python (Join-Path $appDir 'backend\init_database.py')
+          if ($LASTEXITCODE -ne 0) { throw "init_database (userData) failed" }
+          '{"username":"ciadmin","full_name":"CI Admin","password":"CiPassword123"}' | & $python (Join-Path $env:GITHUB_WORKSPACE 'desktop\scripts\create_admin.py') create (Join-Path $appDir 'database\data.db')
+          if ($LASTEXITCODE -ne 0) { throw "create_admin failed" }
+
+      - name: Launch installed app (smoke test)
+        shell: pwsh
+        run: |
+          $env:LANEXAM_SMOKE_TEST = '1'
+          $env:LANEXAM_SCREENSHOT_PATH = Join-Path $env:RUNNER_TEMP 'lanexam-smoke.png'
+          $env:LANEXAM_PORT = '8123'
+          $env:LANEXAM_HOST = '127.0.0.1'
+          $process = Start-Process -FilePath $env:LANEXAM_EXE -ArgumentList '--no-sandbox','--disable-gpu' -PassThru
+          if (-not $process.WaitForExit(180000)) {
+            Stop-Process -Id $process.Id -Force
+            throw "App did not exit within 180s"
+          }
+          Write-Host "App exit code: $($process.ExitCode)"
+          $log = Join-Path $env:APPDATA 'LanExam Desktop\logs\server.log'
+          if (Test-Path $log) {
+            Get-Content $log -Tail 30
+            Copy-Item $log (Join-Path $env:RUNNER_TEMP 'server.log') -Force
+          }
+          if ($process.ExitCode -ne 0) { throw "Smoke test exit code $($process.ExitCode)" }
+          if (!(Test-Path $env:LANEXAM_SCREENSHOT_PATH)) { throw "Smoke screenshot missing" }
+          Get-Item $env:LANEXAM_SCREENSHOT_PATH | Format-List Name, Length
+
+      - name: Upload smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: |
+            ${{ runner.temp }}/lanexam-smoke.png
+            ${{ runner.temp }}/server.log
+          if-no-files-found: warn
