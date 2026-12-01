@@ -87,6 +87,37 @@ jobs:
             if ($server -and !$server.HasExited) { Stop-Process -Id $server.Id -Force }
           }
 
+      - name: First-run admin setup window
+        shell: pwsh
+        run: |
+          $userData = Join-Path $env:APPDATA 'LanExam Desktop'
+          if (Test-Path $userData) { Remove-Item $userData -Recurse -Force }
+          $env:LANEXAM_PORT = '8122'
+          $env:LANEXAM_HOST = '127.0.0.1'
+          $process = Start-Process -FilePath $env:LANEXAM_EXE -ArgumentList '--remote-debugging-port=9223','--no-sandbox','--disable-gpu' -PassThru
+          try {
+            $found = $false
+            for ($i = 0; $i -lt 90; $i++) {
+              Start-Sleep -Milliseconds 1000
+              try {
+                $targets = Invoke-RestMethod -Uri 'http://127.0.0.1:9223/json' -TimeoutSec 2
+                $setup = $targets | Where-Object { $_.url -like '*setup.html*' -or $_.title -like '*quản trị*' }
+                if ($setup) {
+                  $found = $true
+                  Write-Host "Setup window OK: $($setup.title) [$($setup.url)]"
+                  break
+                }
+              } catch {}
+            }
+            if (!$found) { throw "First-run setup window not found within 90s" }
+          } finally {
+            & taskkill /PID $process.Id /T /F 2>$null | Out-Null
+            Start-Sleep -Seconds 2
+          }
+          $db = Join-Path $userData 'app\database\data.db'
+          if (!(Test-Path $db)) { throw "First-run database missing: $db" }
+          Copy-Item (Join-Path $userData 'logs\server.log') (Join-Path $env:RUNNER_TEMP 'first-run-server.log') -ErrorAction SilentlyContinue
+
       - name: Seed user data and admin
         shell: pwsh
         run: |
@@ -136,4 +167,5 @@ jobs:
           path: |
             ${{ runner.temp }}/lanexam-smoke.png
             ${{ runner.temp }}/server.log
+            ${{ runner.temp }}/first-run-server.log
           if-no-files-found: warn
