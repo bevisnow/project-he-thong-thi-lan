@@ -57,9 +57,9 @@ jobs:
           $resources = Join-Path (Split-Path $env:LANEXAM_EXE) 'resources'
           $python = Join-Path $resources 'python\python.exe'
           $root = Join-Path $env:RUNNER_TEMP 'backend-test\app'
-          New-Item -ItemType Directory -Force -Path (Join-Path $root 'backend\storage\question_media'), (Join-Path $root 'database') | Out-Null
-          Copy-Item (Join-Path $resources 'app-root\backend') (Join-Path $root 'backend') -Recurse -Force
-          Copy-Item (Join-Path $resources 'app-root\frontend') (Join-Path $root 'frontend') -Recurse -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $root 'backend\storage\question_media'), (Join-Path $root 'frontend'), (Join-Path $root 'database') | Out-Null
+          Copy-Item (Join-Path $resources 'app-root\backend\*') (Join-Path $root 'backend') -Recurse -Force
+          Copy-Item (Join-Path $resources 'app-root\frontend\*') (Join-Path $root 'frontend') -Recurse -Force
           Copy-Item (Join-Path $resources 'app-root\database\schema.sql') (Join-Path $root 'database\schema.sql') -Force
           $bytes = New-Object byte[] 48
           [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -93,9 +93,9 @@ jobs:
           $resources = Join-Path (Split-Path $env:LANEXAM_EXE) 'resources'
           $python = Join-Path $resources 'python\python.exe'
           $appDir = Join-Path $env:APPDATA 'LanExam Desktop\app'
-          New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'database'), (Join-Path $appDir 'backend\storage\question_media') | Out-Null
-          Copy-Item (Join-Path $resources 'app-root\backend') (Join-Path $appDir 'backend') -Recurse -Force
-          Copy-Item (Join-Path $resources 'app-root\frontend') (Join-Path $appDir 'frontend') -Recurse -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $appDir 'database'), (Join-Path $appDir 'backend\storage\question_media'), (Join-Path $appDir 'frontend') | Out-Null
+          Copy-Item (Join-Path $resources 'app-root\backend\*') (Join-Path $appDir 'backend') -Recurse -Force
+          Copy-Item (Join-Path $resources 'app-root\frontend\*') (Join-Path $appDir 'frontend') -Recurse -Force
           Copy-Item (Join-Path $resources 'app-root\database\schema.sql') (Join-Path $appDir 'database\schema.sql') -Force
           $bytes = New-Object byte[] 48
           [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
