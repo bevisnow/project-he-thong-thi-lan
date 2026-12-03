@@ -233,6 +233,7 @@ CREATE TABLE exams (
     duration_minutes INTEGER NOT NULL
         CHECK(duration_minutes > 0),
 
+    school_year TEXT NOT NULL DEFAULT '',
     created_by INTEGER NOT NULL,
 
     status TEXT NOT NULL DEFAULT 'draft'

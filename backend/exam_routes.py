@@ -229,6 +229,7 @@ class ExamCreate(BaseModel):
     subject_id: int
     grade_id: int
     duration_minutes: int = Field(gt=0)
+    school_year: str = Field(min_length=1, max_length=255)
     matrix: list[MatrixRow] = Field(min_length=1, max_length=50)
 
 
@@ -240,7 +241,29 @@ def get_exam(c, exam_id, draft=False):
         raise HTTPException(409, "Đề đã lưu, không sửa được nữa")
     return e
 
+def used_question_ids(c, school_year, except_exam_id):
+    rows = c.execute( 
+        """
+        SELECT DISTINCT
+            evq.question_id,
+            e.exam_id,
+            e.title,
+            e.school_year,
+            e.status
+        FROM exam_version_questions evq
+        JOIN exam_versions v ON v.version_id = evq.version_id
+        JOIN exams e ON e.exam_id = v.exam_id
+        WHERE e.school_year = ?
+            AND e.status = 'ready'
+            AND e.exam_id <> ?
+            AND v.version_code = 'GOC'
+        ORDER BY e.exam_id;
+        """,
+        (school_year, except_exam_id),
+        ).fetchall()
 
+    return [dict(rows) for rows in rows]
+    
 def candidates(c, e, topic_id, lesson_id, difficulty, qtype):
     sql = """
         SELECT 
@@ -398,9 +421,10 @@ def create_exam(d: ExamCreate, user: dict = Depends(P.get_current_user)):
                 subject_id, 
                 grade_id, 
                 duration_minutes, 
+                school_year,
                 created_by
                 ) 
-                VALUES (?,?,?,?,?,?,?)
+                VALUES (?,?,?,?,?,?,?,?)
                 """,
                 (
                     d.title.strip(),
@@ -409,6 +433,7 @@ def create_exam(d: ExamCreate, user: dict = Depends(P.get_current_user)):
                     d.subject_id,
                     d.grade_id,
                     d.duration_minutes,
+                    d.school_year,
                     user["user_id"],
                 ),
             ).lastrowid
@@ -482,9 +507,11 @@ def generate_exam(exam_id: int):
             (exam_id,),
         ).fetchall():
 
+            usage = used_question_ids(c, e["school_year"], exam_id)
+            used_ids = {item["question_id"] for item in usage}
+            
             pool = [
-                q
-                for q in candidates(
+                q for q in candidates(
                     c,
                     e,
                     m["topic_id"],
@@ -492,7 +519,7 @@ def generate_exam(exam_id: int):
                     m["difficulty"],
                     m["question_type"],
                 )
-                if q not in picked
+                if q not in used_ids and q not in picked
             ]
             if len(pool) < m["question_count"]:
                 raise HTTPException(
@@ -572,12 +599,14 @@ def swap_question(exam_id: int, d: Swap):
                 status_code=400, detail="Không tìm thấy dòng ma trận của câu này"
             )
 
+        usage = used_question_ids(c, e["school_year"], exam_id)
+        used_ids = {item["question_id"] for item in usage}
+        
         pool = [
-            x
-            for x in candidates(
+            x for x in candidates(
                 c, e, q["topic_id"], m["lesson_id"], q["difficulty"], q["question_type"]
             )
-            if x not in cur
+            if x not in used_ids and x not in cur
         ]
 
         if not pool:
@@ -595,7 +624,6 @@ def swap_question(exam_id: int, d: Swap):
         )
 
         return preview(c, exam_id)
-
 
 @teacher.post("/exams/{exam_id}/save")
 def save_exam(exam_id: int):
@@ -616,6 +644,31 @@ def save_exam(exam_id: int):
         if n == 0:
             raise HTTPException(status_code=400, detail="Chưa sinh đề gốc")
 
+        e = get_exam(c, exam_id, draft=True)
+
+        used_rows = used_question_ids(c, e["school_year"], exam_id)
+        used_ids = {row["question_id"] for row in used_rows}
+
+        current_ids = {
+            row[0]
+            for row in c.execute(
+                """
+                SELECT evq.question_id
+                FROM exam_versions v
+                JOIN exam_version_questions evq ON evq.version_id = v.version_id
+                WHERE v.exam_id = ? AND v.version_code = 'GOC'
+                """,
+                (exam_id,),
+            )
+        }
+
+        duplicates = current_ids & used_ids
+        if duplicates:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Các câu {sorted(duplicates)} đã có trong đề khác cùng năm học.",
+            )
+
         c.execute(
             """
             UPDATE exams 
@@ -627,6 +680,34 @@ def save_exam(exam_id: int):
         )
 
         return {"status": "ok", "exam_id": exam_id, "question_count": n}
+
+@teacher.delete("/exams/{exam_id}", status_code=204)
+def delete_exam(exam_id: int):
+    with db() as c:
+        exam = get_exam(c, exam_id)
+
+        has_session = c.execute(
+            """
+            SELECT 1
+            FROM exam_versions v
+            JOIN exam_sessions s ON s.version_id = v.version_id
+            WHERE v.exam_id = ?
+            LIMIT 1
+            """,
+            (exam_id,),
+        ).fetchone()
+
+        if has_session:
+            raise HTTPException(
+                status_code=409,
+                detail="Không thể xóa vì đề đang được dùng trong phòng thi"
+            )
+        if exam["status"] != "draft":
+            raise HTTPException(
+                status_code=409,
+                detail="Không thể xóa đề đã sẵn sàng, chỉ có thể xóa đề nháp"
+            )
+        c.execute("DELETE FROM exams WHERE exam_id = ?", (exam_id,))
 
 
 def exam_question_details(c, exam_id):
@@ -2204,3 +2285,4 @@ def export_results(sid: int):
         return xlsx_response(wb, f"ket_qua_phong_{sid}.xlsx")
 
 router.include_router(teacher)
+

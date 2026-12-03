@@ -100,6 +100,7 @@ async function api(path, options = {}, token = state.token) {
       "Không kết nối được máy chủ. Kiểm tra địa chỉ backend và mạng LAN.",
     );
   }
+  if (res.status === 204) return null;
   const data = await ((res.headers.get("content-type") || "").includes("json")
     ? res.json()
     : res.text());
@@ -686,7 +687,9 @@ async function ensurePageTemplate(page) {
 
   let source = document;
   if (document.body.dataset.page !== page) {
-    const response = await fetch(`/${pageFiles[page]}?v=20261123-exam-form-panels`);
+    const response = await fetch(
+      `/${pageFiles[page]}?v=20261123-exam-form-panels`,
+    );
     if (!response.ok) throw Error(`Không tải được giao diện ${pageTitle()}.`);
     source = new DOMParser().parseFromString(
       await response.text(),
@@ -695,7 +698,9 @@ async function ensurePageTemplate(page) {
   }
 
   if (!pageTemplates.layout) {
-    const response = await fetch("/teacher-layout.html?v=20261123-exam-form-panels");
+    const response = await fetch(
+      "/teacher-layout.html?v=20261123-exam-form-panels",
+    );
     if (!response.ok) throw Error("Không tải được khung giao diện giáo viên.");
     const layoutSource = new DOMParser().parseFromString(
       await response.text(),
@@ -750,6 +755,7 @@ function examList() {
 }
 function renderExamTable() {
   const rows = $("#examRows");
+
   if (!rows) return;
   rows.innerHTML = state.exams.length
     ? state.exams
@@ -769,6 +775,7 @@ function renderExamTable() {
                   <div class="row-actions">
                     <button class="mini" data-action="preview-exam" data-id="${exam.exam_id}">Xem đề</button>
                     <button class="mini" data-action="download-exam" data-id="${exam.exam_id}">Tải đề gốc</button>
+                    <button class="mini" data-action="delete-draft-exam" data-id="${exam.exam_id}">Xóa đề</button>
                   </div>
                 </td>
               </tr>`,
@@ -1232,6 +1239,19 @@ function attachPageEvents() {
       act = b.dataset.action;
     if (page) {
       await go(page);
+      return;
+    } else if (act === "delete-draft-exam") {
+      const id = Number(b.dataset.id);
+      if (!confirm("Xóa đề nháp này?")) return;
+
+      try {
+        await api(`/api/exams/${id}`, { method: "DELETE" });
+        await refreshLists();
+        renderExamTable();
+        toast("Đã xóa đề nháp thành công");
+      } catch (err) {
+        toast(err.message);
+      }
       return;
     }
     try {
@@ -1862,6 +1882,7 @@ async function createExam(form) {
       subject_id: Number(d.subject_id),
       grade_id: Number(d.grade_id),
       duration_minutes: Number(d.duration_minutes),
+      school_year: d.school_year,
       matrix,
     }),
   });

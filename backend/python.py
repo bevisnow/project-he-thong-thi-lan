@@ -125,6 +125,7 @@ def ensure_exam_settings_columns():
     try:
         for table, columns in {
             "exams": {
+                "school_year": "TEXT NOT NULL DEFAULT ''",
                 "supervising_authority": "TEXT NOT NULL DEFAULT ''",
                 "school_name": "TEXT NOT NULL DEFAULT ''",
             },
